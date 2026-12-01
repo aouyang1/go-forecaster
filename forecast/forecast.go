@@ -96,7 +96,7 @@ func (f *Forecast) generateFeatures(t []time.Time) (*feature.Set, error) {
 	feat.Update(chptFeat)
 
 	// generate fourier features
-	seasFeat, err := f.opt.GenerateFourierFeatures(tFeat)
+	seasFeat, err := f.opt.GenerateFourierFeaturesWithTrainingEnd(tFeat, f.trainEndTime)
 	if err != nil {
 		return nil, err
 	}

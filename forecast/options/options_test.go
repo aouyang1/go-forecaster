@@ -1122,12 +1122,92 @@ func TestGenerateFourierFeatures(t *testing.T) {
 			chptFeat := td.opt.ChangepointOptions.GenerateFeatures(tSeries, tSeries[len(tSeries)-1], td.trained)
 			tFeat.Update(chptFeat)
 
-			res, err := td.opt.GenerateFourierFeatures(tFeat)
+			res, err := td.opt.GenerateFourierFeaturesWithTrainingEnd(tFeat, endTrainTime)
 			if td.err != nil {
 				assert.EqualError(t, err, td.err.Error())
 				return
 			}
 			compareFeatureSet(t, td.expected, res, 1e-4)
+		})
+	}
+}
+
+func TestGenerateFourierFeaturesChangepointDurationGating(t *testing.T) {
+	nowFunc := func() time.Time {
+		return time.Date(1970, 1, 29, 0, 0, 0, 0, time.UTC)
+	}
+	tSeries := timedataset.GenerateT(4*7*24, time.Hour, nowFunc)
+	startTime := timedataset.TimeSlice(tSeries).StartTime()
+	endTime := timedataset.TimeSlice(tSeries).EndTime()
+
+	dailyWeekly := []SeasonalityConfig{
+		NewDailySeasonalityConfig(1),
+		NewWeeklySeasonalityConfig(1),
+	}
+	testData := map[string]struct {
+		seasonalityConfigs []SeasonalityConfig
+		changepointTime    time.Time
+		trainingEndTime    time.Time
+		expected           map[string]bool
+	}{
+		"weekly boundary kept": {
+			seasonalityConfigs: dailyWeekly,
+			changepointTime:    endTime.Add(-7 * 24 * time.Hour),
+			trainingEndTime:    endTime,
+			expected:           map[string]bool{"daily": true, "weekly": true},
+		},
+		"weekly too close": {
+			seasonalityConfigs: dailyWeekly,
+			changepointTime:    endTime.Add(-7*24*time.Hour + time.Minute),
+			trainingEndTime:    endTime,
+			expected:           map[string]bool{"daily": true, "weekly": false},
+		},
+		"daily boundary kept": {
+			seasonalityConfigs: dailyWeekly,
+			changepointTime:    endTime.Add(-24 * time.Hour),
+			trainingEndTime:    endTime,
+			expected:           map[string]bool{"daily": true, "weekly": false},
+		},
+		"daily too close": {
+			seasonalityConfigs: dailyWeekly,
+			changepointTime:    endTime.Add(-24*time.Hour + time.Minute),
+			trainingEndTime:    endTime,
+			expected:           map[string]bool{"daily": false, "weekly": false},
+		},
+		"custom period": {
+			seasonalityConfigs: []SeasonalityConfig{NewSeasonalityConfig("custom", 72*time.Hour, 1)},
+			changepointTime:    endTime.Add(-48 * time.Hour),
+			trainingEndTime:    endTime,
+			expected:           map[string]bool{"custom": false},
+		},
+		"zero training end preserves behavior": {
+			seasonalityConfigs: dailyWeekly,
+			changepointTime:    endTime.Add(-time.Hour),
+			trainingEndTime:    time.Time{},
+			expected:           map[string]bool{"daily": true, "weekly": true},
+		},
+	}
+
+	for name, td := range testData {
+		t.Run(name, func(t *testing.T) {
+			opt := &Options{
+				SeasonalityOptions: SeasonalityOptions{SeasonalityConfigs: td.seasonalityConfigs},
+				ChangepointOptions: ChangepointOptions{
+					Changepoints: []Changepoint{{Name: "recent", T: td.changepointTime}},
+				},
+			}
+			tFeat, _ := opt.GenerateTimeFeatures(tSeries, startTime, endTime)
+			chptFeat := opt.ChangepointOptions.GenerateFeatures(tSeries, endTime, false)
+			tFeat.Update(chptFeat)
+
+			res, err := opt.GenerateFourierFeaturesWithTrainingEnd(tFeat, td.trainingEndTime)
+			require.NoError(t, err)
+
+			for seasonalityName, expected := range td.expected {
+				_, sinExists := res.Get(feature.NewSeasonality("recent_"+seasonalityName, feature.FourierCompSin, 1))
+				_, cosExists := res.Get(feature.NewSeasonality("recent_"+seasonalityName, feature.FourierCompCos, 1))
+				assert.Equal(t, expected, sinExists && cosExists, "seasonality %s", seasonalityName)
+			}
 		})
 	}
 }

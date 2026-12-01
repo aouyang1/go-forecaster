@@ -165,6 +165,10 @@ func (o *Options) GenerateEventFeatures(t []time.Time) *feature.Set {
 }
 
 func (o *Options) GenerateFourierFeatures(feat *feature.Set) (*feature.Set, error) {
+	return o.GenerateFourierFeaturesWithTrainingEnd(feat, time.Time{})
+}
+
+func (o *Options) GenerateFourierFeaturesWithTrainingEnd(feat *feature.Set, trainingEndTime time.Time) (*feature.Set, error) {
 	if o == nil {
 		o = NewDefaultOptions()
 	}
@@ -194,6 +198,9 @@ func (o *Options) GenerateFourierFeatures(feat *feature.Set) (*feature.Set, erro
 
 		// generate seasonality features for changepoints
 		for _, c := range o.ChangepointOptions.Changepoints {
+			if !trainingEndTime.IsZero() && trainingEndTime.Sub(c.T) < seasCfg.Period {
+				continue
+			}
 			changepointSeasFeat, err := generateChangepointSeasonality(feat, seasFeatures, c.Name, seasCfg.Name)
 			if err != nil {
 				slog.Warn("unable to generate changepoint seasonality", "feature_name", c.Name, "seasonality", seasCfg.Name, "error", err.Error())
