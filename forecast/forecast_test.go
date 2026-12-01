@@ -7,6 +7,7 @@ import (
 
 	"github.com/aouyang1/go-forecaster/feature"
 	"github.com/aouyang1/go-forecaster/forecast/options"
+	"github.com/aouyang1/go-forecaster/timedataset"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -167,4 +168,45 @@ func TestFitFromModel(t *testing.T) {
 			assert.Less(t, scores.MAPE, 0.0001)
 		})
 	}
+}
+
+func TestGenerateFeaturesGatesRecentChangepointSeasonality(t *testing.T) {
+	nowFunc := func() time.Time {
+		return time.Date(1970, 1, 15, 0, 0, 0, 0, time.UTC)
+	}
+	tSeries := timedataset.GenerateT(14*24, time.Hour, nowFunc)
+	trainingEndTime := tSeries[len(tSeries)-1]
+
+	opt := &options.Options{
+		SeasonalityOptions: options.SeasonalityOptions{
+			SeasonalityConfigs: []options.SeasonalityConfig{
+				options.NewDailySeasonalityConfig(1),
+				options.NewWeeklySeasonalityConfig(1),
+			},
+		},
+		ChangepointOptions: options.ChangepointOptions{
+			Changepoints: []options.Changepoint{
+				{Name: "recent", T: trainingEndTime.Add(-48 * time.Hour)},
+			},
+		},
+	}
+	f, err := New(opt)
+	require.NoError(t, err)
+	f.trainStartTime = tSeries[0]
+	f.trainEndTime = trainingEndTime
+
+	feat, err := f.generateFeatures(tSeries)
+	require.NoError(t, err)
+
+	_, biasExists := feat.Get(feature.NewChangepoint("recent", feature.ChangepointCompBias))
+	assert.True(t, biasExists)
+
+	_, dailyExists := feat.Get(feature.NewSeasonality("recent_daily", feature.FourierCompSin, 1))
+	assert.True(t, dailyExists)
+
+	_, weeklyExists := feat.Get(feature.NewSeasonality("recent_weekly", feature.FourierCompSin, 1))
+	assert.False(t, weeklyExists)
+
+	_, epochWeeklyExists := feat.Get(feature.NewSeasonality("epoch_weekly", feature.FourierCompSin, 1))
+	assert.True(t, epochWeeklyExists)
 }
